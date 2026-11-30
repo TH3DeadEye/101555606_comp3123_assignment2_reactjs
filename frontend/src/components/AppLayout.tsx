@@ -15,11 +15,15 @@ export function AppLayout() {
   // move the keyboard focus into the main area. Without this, keyboard and
   // screen-reader users stay on the link they clicked (which no longer exists).
   // The first page load is left alone, and so is React's double effect in development.
+  // A page that already put the cursor in one of its own fields (the login form does)
+  // keeps it: taking the focus away would blur that field and make the form show
+  // "this field is required" before the user has typed anything.
   useEffect(() => {
     if (lastPath.current === pathname) return;
     lastPath.current = pathname;
     window.scrollTo(0, 0);
-    mainRef.current?.focus({ preventScroll: true });
+    const main = mainRef.current;
+    if (main && !main.contains(document.activeElement)) main.focus({ preventScroll: true });
   }, [pathname]);
 
   return (

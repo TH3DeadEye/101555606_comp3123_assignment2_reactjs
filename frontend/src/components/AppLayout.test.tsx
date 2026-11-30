@@ -14,10 +14,21 @@ const app = (
           <>
             <h1>page one</h1>
             <Link to="/two">go to two</Link>
+            <Link to="/form">go to the form</Link>
           </>
         }
       />
       <Route path="/two" element={<h1>page two</h1>} />
+      <Route
+        path="/form"
+        element={
+          <>
+            <h1>the form</h1>
+            {/* a page that puts the cursor in its first field, like the login page */}
+            <input aria-label="first field" autoFocus />
+          </>
+        }
+      />
     </Route>
   </Routes>
 );
@@ -45,5 +56,17 @@ describe('AppLayout', () => {
 
     expect(await screen.findByRole('heading', { name: 'page two' })).toBeInTheDocument();
     expect(screen.getByRole('main')).toHaveFocus();
+  });
+
+  it('leaves the focus alone when the new page already focused one of its own fields', async () => {
+    const user = userEvent.setup();
+    renderWithProviders(app, { route: '/one' });
+
+    await user.click(await screen.findByRole('link', { name: 'go to the form' }));
+
+    expect(await screen.findByRole('heading', { name: 'the form' })).toBeInTheDocument();
+    // Taking the focus away would blur the field, which a form reads as "the user left it empty".
+    expect(screen.getByRole('textbox', { name: 'first field' })).toHaveFocus();
+    expect(screen.getByRole('main')).not.toHaveFocus();
   });
 });
