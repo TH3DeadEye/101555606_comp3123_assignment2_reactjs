@@ -553,3 +553,61 @@ npm run lint         # ESLint
 npm test             # Vitest, 292 tests
 npm run build        # production build in dist/
 ```
+
+## Logging and health check
+
+### Where the logs are
+
+The backend uses winston and writes to two files plus the console:
+
+| Destination | Content |
+| --- | --- |
+| `backend/logs/app.log` | Everything at `LOG_LEVEL` (default `info`) and above |
+| `backend/logs/error.log` | Errors only, plus uncaught exceptions and unhandled promise rejections |
+| Console | Colored and readable in development, the same JSON as the files in production (so `docker compose logs` shows it) |
+
+Each file line is one JSON object (`timestamp`, `level`, `message`, `event` and details), which is easy to read, search and parse. Files rotate at 5 MB and the last 5 are kept. In Docker the folder is `/app/logs`, a volume, so logs survive container restarts:
+
+```bash
+docker compose exec backend tail -n 20 /app/logs/app.log
+docker compose logs -f backend
+```
+
+The log folder's contents are git-ignored (only a `.gitkeep` is committed). A real sample, produced by running a short scripted session against the API, is in [`docs/sample-logs/app.sample.log`](docs/sample-logs/app.sample.log).
+
+### What is logged
+
+| `event` | When | Level |
+| --- | --- | --- |
+| `server_start`, `server_stop`, `db_connected` | The server starts, shuts down, connects to MongoDB | info |
+| `http_request` | Every finished request: method, path (without the query string), status, duration in ms, IP, user id when logged in | info, `warn` for 4xx, `error` for 5xx |
+| `user_signup`, `login_success` | A user registered or logged in (user id only) | info |
+| `login_failed` | Wrong password or unknown account (only the reason and, if known, the user id) | warn |
+| `authentication_failure` | Missing, invalid or expired token | warn |
+| `authorization_failure` | Access to another user's employee (403), with the employee id | warn |
+| `validation_failure` | A request was rejected, with the **names** of the invalid fields | warn |
+| `employee_created`, `employee_updated`, `employee_deleted`, `employee_search` | Changes and searches, with ids and counts | info |
+| `rate_limited` | A request was answered with 429 | warn |
+| `server_error` | Anything unexpected (500), with the real error message and stack trace | error |
+
+### What is never logged
+
+- Passwords, password hashes, JWTs, the `Authorization` header and cookies
+- Request bodies and query strings, so the values users typed (including search text) are not stored
+- The MongoDB connection string, which may contain a password
+- Salaries and other personal data of employees
+
+As a safety net, the logger also replaces the value of any property whose name contains `password`, `secret`, `token`, `authorization`, `cookie` or `jwt` with `[REDACTED]`. The health check is logged at `debug` level, so Docker polling it every 15 seconds does not fill the log.
+
+### Health check
+
+`GET http://localhost:5001/health` needs no login:
+
+```json
+{ "status": "ok", "uptime_seconds": 421, "timestamp": "2026-11-30T15:04:05.000Z", "database": "connected" }
+```
+
+- `200` when the API is running and MongoDB is connected.
+- `503` with `"status": "error"` and `"database": "disconnected"` when MongoDB cannot be reached. The API recovers by itself when MongoDB returns.
+
+Docker Compose uses it as the backend's healthcheck, and the frontend container waits until the backend is healthy before it starts. `docker compose ps` shows `healthy` for each service.
