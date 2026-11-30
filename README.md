@@ -151,10 +151,10 @@ You need Docker with Compose v2. Nothing else (no Node.js, no MongoDB) has to be
 
    | Username | Email | Password |
    | --- | --- | --- |
-   | `alice` (User A) | alice@example.com | `Demo@12345` |
-   | `bob` (User B) | bob@example.com | `Demo@12345` |
+   | `Test1` (User A) | test1@example.com | `Demo@12345` |
+   | `Test2` (User B) | test2@example.com | `Demo@12345` |
 
-   These are test accounts for marking. They protect no real data. Running the command again resets those two users only.
+   These are test accounts for marking. They protect no real data. Usernames are not case-sensitive: `Test1` is stored as `test1` (that is how the app shows it), and either spelling logs in. Running the command again resets those two users only.
 
 6. **Run the API tests**, see [Testing](#testing).
 
@@ -186,7 +186,7 @@ cd backend
 npm install
 cp .env.example .env        # then set JWT_SECRET to a random value of 32+ characters
 npm run dev                 # restarts on every change
-npm run seed                # optional: demo users alice and bob
+npm run seed                # optional: demo users Test1 and Test2
 ```
 
 For a production-style run use `npm run build` followed by `npm start`.
@@ -277,7 +277,7 @@ Base URL: `http://localhost:5001`. All API routes are under `/api/v1`. Requests 
 **`POST /api/v1/user/signup`**
 
 ```json
-{ "username": "alice", "email": "alice@example.com", "password": "Demo@12345" }
+{ "username": "test1", "email": "test1@example.com", "password": "Demo@12345" }
 ```
 
 - `username`: 3 to 30 characters, letters, numbers, `.`, `_` and `-`. It is stored in lower case and must be unique.
@@ -290,7 +290,7 @@ Response `201`:
 ```json
 {
   "message": "User registered successfully.",
-  "user": { "_id": "6650...", "username": "alice", "email": "alice@example.com", "created_at": "...", "updated_at": "..." }
+  "user": { "_id": "6650...", "username": "test1", "email": "test1@example.com", "created_at": "...", "updated_at": "..." }
 }
 ```
 
@@ -301,13 +301,13 @@ The password (or its hash) is never returned. A taken username or email gives `4
 Send a `username` or an `email` (or both, which must then belong to the same account) and the `password`.
 
 ```json
-{ "username": "alice", "password": "Demo@12345" }
+{ "username": "test1", "password": "Demo@12345" }
 ```
 
 Response `200`:
 
 ```json
-{ "message": "Login successful.", "token": "<jwt>", "user": { "_id": "6650...", "username": "alice", "email": "alice@example.com" } }
+{ "message": "Login successful.", "token": "<jwt>", "user": { "_id": "6650...", "username": "test1", "email": "test1@example.com" } }
 ```
 
 Wrong password and unknown account give the same `401 INVALID_CREDENTIALS` message, so the response does not reveal which accounts exist.
@@ -675,7 +675,7 @@ These are the checks the assignment asks to see through the UI. Start the stack,
 
 | Scenario | How to try it |
 | --- | --- |
-| **Two-user isolation** | Log in as `alice`: the list shows Alice's six employees only, and searching "Engineering" shows only hers. Copy the address of one of her employees (`/employees/<id>`). Log out, log in as `bob`: Bob sees his own five. Paste Alice's address (and the same with `/edit`): the page says "Access denied". Delete is not possible either. Repeat in the other direction. |
+| **Two-user isolation** | Log in as `Test1`: the list shows Test1's six employees only, and searching "Engineering" shows only theirs. Copy the address of one of their employees (`/employees/<id>`). Log out, log in as `Test2`: Test2 sees their own five. Paste Test1's address (and the same with `/edit`): the page says "Access denied". Delete is not possible either. Repeat in the other direction. |
 | **Protected routes** | While logged out, open `/employees` or `/employees/add`: you are sent to `/login`. After logging out, the browser's back button does not show employee data. |
 | **Expired or invalid token** | Set `JWT_EXPIRES_IN=1m` in `.env` and run `docker compose up -d backend` (or, in the browser's developer tools, change the `token` value in Local Storage and click anything). You are sent to the login page with "Your session has expired" or "no longer valid". |
 | **Rate limit (429)** | Enter a wrong password on the login form 11 times. The form then shows "Too many attempts. Please wait ... and try again." Restart the backend to reset. |
