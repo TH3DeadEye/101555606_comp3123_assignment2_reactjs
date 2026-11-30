@@ -1,5 +1,6 @@
 // Fills the database with demo data for testing and screenshots:
-//   - two users, "alice" (User A) and "bob" (User B)
+//   - two users, "test1" (User A) and "test2" (User B). Usernames are stored in
+//     lower case and login ignores case, so "Test1" and "Test2" work as well.
 //   - a few employees for each, some with a generated profile picture
 //
 // Run it with:   npm run seed
@@ -28,8 +29,8 @@ interface DemoEmployee {
 
 const demoUsers: { username: string; email: string; employees: DemoEmployee[] }[] = [
   {
-    username: 'alice',
-    email: 'alice@example.com',
+    username: 'test1',
+    email: 'test1@example.com',
     employees: [
       { first: 'Emma', last: 'Johnson', position: 'Software Engineer', department: 'Engineering', salary: 98000, joined: '2022-03-14', picture: true },
       { first: 'Liam', last: 'Chen', position: 'QA Engineer', department: 'Engineering', salary: 82000, joined: '2023-01-09', picture: true },
@@ -40,8 +41,8 @@ const demoUsers: { username: string; email: string; employees: DemoEmployee[] }[
     ],
   },
   {
-    username: 'bob',
-    email: 'bob@example.com',
+    username: 'test2',
+    email: 'test2@example.com',
     employees: [
       { first: 'Isabella', last: 'Garcia', position: 'Software Engineer', department: 'Engineering', salary: 101000, joined: '2020-05-18', picture: true },
       { first: 'Lucas', last: 'Rodriguez', position: 'DevOps Engineer', department: 'Engineering', salary: 93000, joined: '2022-08-01', picture: false },
@@ -149,7 +150,7 @@ async function main(): Promise<void> {
 
   console.log('\nDemo logins (test credentials only):');
   for (const demo of demoUsers) {
-    console.log(`  username: ${demo.username.padEnd(6)} email: ${demo.email.padEnd(18)} password: ${DEMO_PASSWORD}`);
+    console.log(`  username: ${demo.username.padEnd(6)} email: ${demo.email.padEnd(19)} password: ${DEMO_PASSWORD}`);
   }
 }
 
