@@ -573,7 +573,15 @@ docker compose exec backend tail -n 20 /app/logs/app.log
 docker compose logs -f backend
 ```
 
-The log folder's contents are git-ignored (only a `.gitkeep` is committed). A real sample, produced by running a short scripted session against the API, is in [`docs/sample-logs/app.sample.log`](docs/sample-logs/app.sample.log).
+The log folder's contents are git-ignored (only a `.gitkeep` is committed). Real lines from a short scripted session against the API (a signup, a wrong password, a request for another user's employee, a rejected signup, and a blocked login). Only ids and field names appear, never values:
+
+```json
+{"event":"user_signup","level":"info","message":"New user registered","timestamp":"2026-11-30T13:21:43.870Z","userId":"6b0d7867c7ddde5c46f5faeb"}
+{"event":"login_failed","level":"warn","message":"Login failed","reason":"wrong_password","timestamp":"2026-11-30T13:21:44.293Z","userId":"6b0d7867c7ddde5c46f5faeb"}
+{"code":"FORBIDDEN","employeeId":"6b0d7868c7ddde5c46f5faed","event":"authorization_failure","level":"warn","message":"You do not have permission to access this employee.","method":"GET","path":"/api/v1/emp/employees/6b0d7868c7ddde5c46f5faed","timestamp":"2026-11-30T13:21:45.058Z","userId":"6b0d7868c7ddde5c46f5faee"}
+{"code":"VALIDATION_ERROR","event":"validation_failure","fields":["password","password","password","password"],"level":"warn","message":"Validation failed. Please check the submitted values.","method":"POST","path":"/api/v1/user/signup","timestamp":"2026-11-30T13:21:44.087Z"}
+{"code":"RATE_LIMITED","event":"rate_limited","level":"warn","message":"Too many failed login attempts. Please wait a few minutes and try again.","method":"POST","path":"/api/v1/user/login","timestamp":"2026-11-30T13:21:46.978Z"}
+```
 
 ### What is logged
 
