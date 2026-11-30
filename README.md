@@ -105,3 +105,150 @@ The same thing in words:
     ├── Dockerfile              two stages: build with Node, serve with nginx
     └── .env.example
 ```
+
+## Installation and running
+
+### Option A: Docker Compose (recommended)
+
+You need Docker with Compose v2. Nothing else (no Node.js, no MongoDB) has to be installed.
+
+1. **Clone the repository**
+
+   ```bash
+   git clone https://github.com/TH3DeadEye/101555606_comp3123_assignment2_reactjs.git
+   cd 101555606_comp3123_assignment2_reactjs
+   ```
+
+2. **Configure the environment variables.** Copy the example file and fill in the empty values. The passwords may contain letters and numbers only, and `openssl rand -hex 16` makes a good one. `JWT_SECRET` needs at least 32 characters (`openssl rand -hex 32`). Every variable is explained in [Configuration](#configuration).
+
+   ```bash
+   cp .env.example .env
+   ```
+
+   The frontend needs no `.env` file in this mode: its API address comes from `API_PUBLIC_URL` in the root `.env`.
+
+3. **Build and start everything**
+
+   ```bash
+   docker compose up --build
+   ```
+
+   The first start downloads the images and compiles both apps, which takes a few minutes. When all four services are healthy the application is ready (`docker compose ps` shows the state).
+
+4. **Open the application** at <http://localhost:3000>.
+
+   | Address | What it is |
+   | --- | --- |
+   | <http://localhost:3000> | the React application |
+   | <http://localhost:5001/health> | API health check |
+   | <http://localhost:8081> | mongo-express, a viewer for the database (log in with `MONGO_EXPRESS_USER` / `MONGO_EXPRESS_PASSWORD`; reachable from this computer only) |
+
+5. **(Optional) Load the demo data.** This creates two users, each with a few employees and some profile pictures, so the two-user test can be tried straight away:
+
+   ```bash
+   docker compose exec backend node dist/scripts/seed.js --force
+   ```
+
+   | Username | Email | Password |
+   | --- | --- | --- |
+   | `alice` (User A) | alice@example.com | `Demo@12345` |
+   | `bob` (User B) | bob@example.com | `Demo@12345` |
+
+   These are test accounts for marking. They protect no real data. Running the command again resets those two users only.
+
+6. **Run the API tests**, see [Testing](#testing).
+
+Useful commands:
+
+```bash
+docker compose logs -f backend      # follow the API's output
+docker compose stop                 # stop, keep all data
+docker compose down                 # remove the containers, keep the data volumes
+docker compose down -v              # remove everything, including the database and pictures
+```
+
+The database, the uploaded pictures and the log files live in Docker volumes, so they survive `down` and `up`. MongoDB creates its limited application account only the first time it starts with an empty volume. If you change `MONGO_APP_USER` or `MONGO_APP_PASSWORD` afterwards, run `docker compose down -v` once so the account is created again.
+
+### Option B: run locally without Docker
+
+You need Node.js 22 or newer and a MongoDB server. The quickest MongoDB is a throwaway container that is reachable from this computer only:
+
+```bash
+docker run -d --name dev-mongo -p 127.0.0.1:27017:27017 mongo:8
+```
+
+(A MongoDB installed on the machine works as well. Use its address in `MONGODB_URI`.)
+
+**Backend** (API on <http://localhost:5001>)
+
+```bash
+cd backend
+npm install
+cp .env.example .env        # then set JWT_SECRET to a random value of 32+ characters
+npm run dev                 # restarts on every change
+npm run seed                # optional: demo users alice and bob
+```
+
+For a production-style run use `npm run build` followed by `npm start`.
+
+**Frontend** (app on <http://localhost:5173>)
+
+```bash
+cd frontend
+npm install
+cp .env.example .env        # VITE_API_URL=http://localhost:5001
+npm run dev
+```
+
+Open <http://localhost:5173>. The default `CORS_ORIGIN` of the backend already allows this address.
+
+## Configuration
+
+Real values live in `.env` files. They are listed in `.gitignore`, so they are never committed, and the `.env.example` files contain no secrets.
+
+### Root `.env` (Docker Compose)
+
+| Variable | Required | Default in `.env.example` | Meaning |
+| --- | --- | --- | --- |
+| `MONGO_DB` | no | `comp3123_assignment2` | Name of the application database |
+| `MONGO_ROOT_USER` | yes | `root` | MongoDB administrator. Used only once, to set the database up |
+| `MONGO_ROOT_PASSWORD` | yes | empty | Password of the administrator |
+| `MONGO_APP_USER` | yes | `employee_app` | The account the backend and mongo-express use. It can read and write `MONGO_DB` and nothing else |
+| `MONGO_APP_PASSWORD` | yes | empty | Password of that account (letters and numbers only, it becomes part of a connection URL) |
+| `MONGO_EXPRESS_USER` | yes | `admin` | Login for the mongo-express viewer |
+| `MONGO_EXPRESS_PASSWORD` | yes | empty | Password for the viewer |
+| `JWT_SECRET` | yes | empty | Secret that signs login tokens, at least 32 characters |
+| `JWT_EXPIRES_IN` | no | `1h` | Lifetime of a login: a number and `s`, `m`, `h` or `d` |
+| `API_PUBLIC_URL` | no | `http://localhost:5001` | Where the **browser** finds the API. It is written into the frontend when the image is built, and nginx also uses it in its Content-Security-Policy |
+| `CORS_ORIGIN` | no | `http://localhost:3000` | The frontend's address as the browser sees it, the only origin the API accepts |
+
+Compose stops with a clear message if a required value is missing. If you change `API_PUBLIC_URL`, rebuild with `docker compose up --build`.
+
+### `backend/.env`
+
+Docker Compose sets these itself, so this file is only used when you run the backend locally.
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `NODE_ENV` | `development` | `development`, `production` or `test` |
+| `PORT` | `5001` | Port of the API (5000 is used by AirPlay on macOS) |
+| `MONGODB_URI` | none, required | Connection string, for example `mongodb://127.0.0.1:27017/comp3123_assignment2`. It may contain a password, so it is never logged |
+| `JWT_SECRET` | none, required | At least 32 characters or the server refuses to start |
+| `JWT_EXPIRES_IN` | `1h` | Token lifetime, for example `30m`, `1h`, `7d` |
+| `CORS_ORIGIN` | none, required | Comma-separated list of allowed frontend origins. No wildcard, no path, no trailing slash. For example `http://localhost:5173,http://localhost:3000` |
+| `RATE_LIMIT_WINDOW_MINUTES` | `15` | Length of the rate-limit window |
+| `AUTH_RATE_LIMIT_MAX` | `10` | Failed logins, and separately signup requests, allowed per window and IP address |
+| `API_RATE_LIMIT_MAX` | `300` | All `/api` requests allowed per window and IP address |
+| `UPLOAD_DIR` | `uploads` | Folder where profile pictures are stored (`/app/uploads` in Docker) |
+| `LOG_LEVEL` | `info` | `error`, `warn`, `info` or `debug` |
+| `LOG_DIR` | `logs` | Folder for the log files (`/app/logs` in Docker) |
+
+The backend checks all of these at startup and prints every problem it finds before exiting, instead of failing later in some request.
+
+### `frontend/.env`
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `VITE_API_URL` | `http://localhost:5001` | Address of the backend API, without a trailing slash |
+
+Vite copies every `VITE_` variable into the JavaScript that is sent to the browser, so never put a secret in this file. In Docker the value is set at build time from `API_PUBLIC_URL`.
