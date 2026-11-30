@@ -47,7 +47,8 @@ export function TextInput({
   const helper =
     error && hint ? (
       <>
-        <span>{error}</span>
+        {/* a block, so the hint starts on its own line instead of running on after the error */}
+        <div>{error}</div>
         {hint}
       </>
     ) : (
