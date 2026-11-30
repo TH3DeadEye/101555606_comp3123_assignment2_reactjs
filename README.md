@@ -433,3 +433,53 @@ Every error has the same shape, so the frontend handles them in one place:
 ```
 
 It answers `200` while MongoDB is connected and `503` with `"status": "error"` and `"database": "disconnected"` otherwise. Docker uses it for the backend's healthcheck.
+
+## Authentication and authorization
+
+### Signup and login
+
+1. **Signup.** The body is validated with zod. The password is hashed with **bcrypt (cost 12)** in a Mongoose `pre('save')` hook, so a plain-text password can never be stored. The password field is also `select: false` and removed from JSON output, so the hash is not returned by accident.
+2. **Login.** The user is looked up by username or email and the password is compared with bcrypt. Unknown account and wrong password give the same `401` message. When the account does not exist the server still runs a bcrypt comparison against a dummy hash, so both cases take the same time and the response time does not reveal valid usernames.
+3. **Token.** A successful login returns a signed JWT (**HS256**). It contains only the user's id (`sub`) and the expiry (`exp`, default 1 hour). A JWT is signed, not encrypted, so nothing personal is put in it.
+4. **Every protected request** goes through the `authenticate` middleware, which:
+   - requires `Authorization: Bearer <token>` (otherwise `401 AUTH_REQUIRED`),
+   - verifies the signature and expiry, accepting only HS256 (so `alg: none` and algorithm-swapping tricks fail) and answering `401 TOKEN_EXPIRED` or `401 TOKEN_INVALID`,
+   - loads the user from MongoDB, so a token for a deleted account stops working,
+   - puts the verified user on `req.user`. Everything after this point uses `req.user`, never anything the client sends.
+
+### How the frontend stores and sends the token
+
+- After login the token and the public user details are saved in **`localStorage`** (`token`, `user`), so the session survives a page refresh.
+- One Axios instance adds `Authorization: Bearer <token>` to every request (a request interceptor).
+- The token's `exp` is read (the signature is not checked, the server does that) only to improve the user experience: an expired session is detected when the page opens, when it is restored from the browser's back/forward cache, and by a timer that fires at the moment of expiry.
+- A `401` from any protected endpoint (a response interceptor) clears the session and sends the user to the login page with a message such as "Your session has expired". Login and signup are excluded, because for them a `401` or `409` only means "wrong password" or "name taken".
+- Logging out in one browser tab logs out the other tabs too, through the `storage` event.
+
+**The trade-off.** `localStorage` can be read by any JavaScript that runs on the page, so a cross-site scripting (XSS) bug would let an attacker steal the token. The alternative is an `HttpOnly` cookie, which scripts cannot read, but it brings its own work: the browser sends it automatically, so the API would need CSRF protection (`SameSite` cookies or CSRF tokens) and CORS with credentials. This project keeps the token in `localStorage`, as the assignment describes ("JWT stored and sent with Axios requests"), and reduces the XSS risk instead: React escapes all text, nothing is rendered as raw HTML, nginx sends a strict Content-Security-Policy (only the app's own scripts may run), and tokens are short-lived (1 hour). A production system with sensitive data should consider the cookie approach.
+
+### Users can only reach their own employees
+
+Ownership is enforced on the server, in four layers:
+
+1. **The owner comes from the token.** An employee's `user` field is set from `req.user` when it is created. The request body is never trusted for it: the schemas are strict, so a body that contains `user`, `_id`, `created_at` or `profile_picture` as text is rejected with `400`.
+2. **Every query contains the owner.** List and search use `{ user: req.user.id, ... }`. Reading, updating and deleting load the employee with `{ _id, user }`, so another user's document is never even loaded. The final write (`findOneAndUpdate`, `deleteOne`) repeats the owner in its filter.
+3. **The right status code.** If the owner-scoped lookup finds nothing, a second question decides the answer: the employee exists for somebody else, so `403 FORBIDDEN`, or it does not exist, so `404 NOT_FOUND`. Ownership is checked before the request body is looked at, so a stranger gets the same answer whatever they send.
+4. **The frontend shows it.** Typing `/employees/<another user's id>` (or its `/edit` address) in the browser shows an "Access denied" screen, and a deleted or unknown id shows "Not found". Hiding buttons would not be security, which is why the server decides.
+
+This is also what the required two-user test checks: User A sees only A's employees, A's searches return only A's employees, and A cannot open, edit or delete B's employee by typing its address (and the other way round).
+
+## Security
+
+| Area | What the project does |
+| --- | --- |
+| **Password hashing** | bcrypt with cost 12. Passwords longer than 72 bytes are refused rather than silently cut (bcrypt ignores everything after 72 bytes). Strength rules: 8+ characters with lowercase, uppercase, number and special character, checked in the form (live checklist) and again on the server. |
+| **JWT** | HS256 only, secret of at least 32 characters (the server will not start with a shorter one), short expiry, only `sub` and `exp` inside, user must still exist. |
+| **Helmet** | `helmet()` on the API: `Content-Security-Policy`, `Strict-Transport-Security`, `X-Content-Type-Options: nosniff`, `X-Frame-Options`, `Referrer-Policy` and others. `X-Powered-By` is removed. API responses also carry `Cache-Control: no-store`, so tokens and personal data are not cached. The frontend's nginx sends its own security headers and a Content-Security-Policy. |
+| **Rate limiting** | Per client IP address, in memory, with a 15-minute window. **Login:** 10 *failed* attempts (successful logins do not count, so real users are never locked out). **Signup:** 10 requests. **Whole API:** 300 requests. The 11th attempt gets `429 RATE_LIMITED` with a `Retry-After` header and `retry_after_seconds`, and the UI shows how long to wait. Limits are configurable (see [Configuration](#configuration)). |
+| **Input validation** | zod schemas for every body, query and id, on the server, and the same rules in the React forms for instant feedback. Schemas are strict (unknown fields are rejected). Strings must be strings, which stops NoSQL operator injection such as `{"$ne": null}`. Ids must be valid ObjectIds. Search text is regex-escaped. JSON bodies are limited to 10 KB. Names, positions and departments only accept sensible characters, so `<script>` is rejected. |
+| **CORS** | Only the origins listed in `CORS_ORIGIN` are allowed (no `*`, checked at startup). Methods `GET POST PUT DELETE OPTIONS` and headers `Content-Type` and `Authorization` only. The middleware runs first, so even error responses (such as `429`) carry the headers and the frontend can read them. |
+| **File upload** | JPEG, PNG and WebP only, one file, 2 MB maximum, checked twice (claimed type, then the real file signature). Random file names, kept in memory until everything else has validated, stored without execute permission, served with `index: false` and no dotfiles. When an employee is deleted or its picture replaced, the old file is removed, and only file names the app generated itself can ever be deleted. |
+| **Environment variables** | Secrets live only in `.env` files that are git-ignored. `.env.example` files hold no secrets. The backend validates its configuration at startup and exits with a clear message when something is wrong. Compose refuses to start when a required value is missing. Nothing secret is ever logged. |
+| **Database access** | MongoDB is reachable only from the backend: it has no published port in Docker Compose, authentication is on, and the application uses an account limited to `readWrite` on its own database. The root account is used once, to create that account. mongo-express listens on `127.0.0.1` only and asks for a password. |
+| **Containers** | Both app images are multi-stage builds without compilers or dev dependencies, run as non-root users, and mongo-express is pinned to an exact image version. |
+| **Errors** | Unexpected errors become a generic `500` for the client. Stack traces go to the log only. |
