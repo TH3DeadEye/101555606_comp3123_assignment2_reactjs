@@ -645,6 +645,13 @@ newman run COMP3123_Assignment2.postman_collection.json --working-dir .
 
 Result of the last run against the Docker stack: **85 requests, 86 assertions, 0 failures.**
 
+The collection deletes the employees it creates, but it leaves five test users whose names start with `pm_` in the database (there is no delete-account endpoint). To remove them from the Docker database:
+
+```bash
+docker compose exec mongo sh -c 'mongosh --quiet -u "$MONGO_APP_USER" -p "$MONGO_APP_PASSWORD" \
+  --authenticationDatabase "$MONGO_DB" "$MONGO_DB" --eval "db.users.deleteMany({ username: /^pm_/ })"'
+```
+
 ### Frontend tests
 
 ```bash
