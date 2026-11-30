@@ -611,3 +611,73 @@ As a safety net, the logger also replaces the value of any property whose name c
 - `503` with `"status": "error"` and `"database": "disconnected"` when MongoDB cannot be reached. The API recovers by itself when MongoDB returns.
 
 Docker Compose uses it as the backend's healthcheck, and the frontend container waits until the backend is healthy before it starts. `docker compose ps` shows `healthy` for each service.
+
+## Testing
+
+### API tests (Postman collection)
+
+The collection is `backend/postman/COMP3123_Assignment2.postman_collection.json`. It covers the new search API and picture upload as well as signup, login, CRUD, the failure cases and the two-user ownership check. Each request has test scripts, and the folders are meant to run in order:
+
+| Folder | What it checks |
+| --- | --- |
+| 0. Health check | `200` and the response shape |
+| 1. Signup | Success (no password in the response), duplicate username and duplicate email (409), invalid email, invalid password, missing fields (400) |
+| 2. Login | By username and by email, wrong password and unknown user give the same 401 message, missing credentials (400) |
+| 3. Employees (User A) | Create, list, get, partial update, search by department, by position and by both (partial and case-insensitive), no match gives an empty array, search text is not treated as a regular expression, search without parameters (400) |
+| 4. Validation and authentication failures | Missing fields, bad email, bad or negative salary, bad date, a client trying to choose the owner (all 400), no / invalid / tampered JWT (401), bad id (400), unknown id and unknown route (404), malformed JSON (400) |
+| 5. Two-user ownership test | User B's list contains only B's employee. A cannot read, update or delete B's employee (403), B cannot touch A's (403), searching the other user's department finds nothing, and both users' data is unchanged afterwards |
+| 6. Profile pictures | PNG, JPEG and WebP accepted, the file is served and its path is returned by get, list and search, replacing a picture removes the old file, updating text keeps the picture, text file and SVG with a script rejected (400), 2.5 MB file rejected (413), wrong form field name (400), another user cannot change the picture (403) |
+| 7. Delete | `204`, deleting again gives 404, invalid or missing `eid` (400), the picture file is removed with the employee, the list is empty afterwards |
+| 8. Rate limiting (run last) | Wrong logins until `429`, a correct login is refused while blocked, signup is limited too |
+
+**Run it from a terminal** with Newman (`npm install -g newman`, or `brew install newman`). Start the backend first, then:
+
+```bash
+cd backend/postman
+newman run COMP3123_Assignment2.postman_collection.json --working-dir .
+```
+
+`--working-dir .` lets Newman find the picture files in `backend/postman/fixtures/`. Change the `baseUrl` collection variable (default `http://localhost:5001`) to test another address.
+
+**Or in the Postman app:** import the collection, set the working directory to `backend/postman` in the app's settings so the file uploads resolve, and use the Collection Runner.
+
+**Important:** the rate limits are counted in memory, and folder 8 uses up this computer's login and signup allowance on purpose. Restart the backend before every run (`docker compose restart backend`, or restart `npm run dev`), or wait 15 minutes.
+
+Result of the last run against the Docker stack: **85 requests, 86 assertions, 0 failures.**
+
+### Frontend tests
+
+```bash
+cd frontend
+npm test            # 31 test files, 292 tests
+```
+
+Vitest and React Testing Library check the validation rules (including the 72-byte password limit), the mapping of every API error to a message, session handling (storage, expiry, corrupt data), the route guards, the forms, the picture picker, the table and sorting, the search bar, the delete dialog and each page's loading, empty, error and success states. `npm run typecheck` and `npm run lint` pass with no warnings.
+
+### Manual UI test scenarios
+
+These are the checks the assignment asks to see through the UI. Start the stack, load the demo data (see [Installation](#installation-and-running)) and open <http://localhost:3000>.
+
+| Scenario | How to try it |
+| --- | --- |
+| **Two-user isolation** | Log in as `alice`: the list shows Alice's six employees only, and searching "Engineering" shows only hers. Copy the address of one of her employees (`/employees/<id>`). Log out, log in as `bob`: Bob sees his own five. Paste Alice's address (and the same with `/edit`): the page says "Access denied". Delete is not possible either. Repeat in the other direction. |
+| **Protected routes** | While logged out, open `/employees` or `/employees/add`: you are sent to `/login`. After logging out, the browser's back button does not show employee data. |
+| **Expired or invalid token** | Set `JWT_EXPIRES_IN=1m` in `.env` and run `docker compose up -d backend` (or, in the browser's developer tools, change the `token` value in Local Storage and click anything). You are sent to the login page with "Your session has expired" or "no longer valid". |
+| **Rate limit (429)** | Enter a wrong password on the login form 11 times. The form then shows "Too many attempts. Please wait ... and try again." Restart the backend to reset. |
+| **Picture upload** | Add an employee with `backend/postman/fixtures/profile.png`: it shows in the list and on the details page. Try `invalid.txt` (wrong type) and `oversized.png` (2.5 MB, too large): both are refused with a clear message. |
+| **Validation and conflicts** | Submit the signup form empty, with a weak password, with an existing username: each problem is shown next to its field. |
+| **Search** | On `/employees` type part of a department or position (`eng`, `manager`). The list is filtered by the backend, and "Show all employees" resets it. |
+| **Network failure** | Run `docker compose stop backend` and reload the list: the page shows an error message with a "Try again" button instead of crashing. |
+
+## Known limitations
+
+- **The token is kept in `localStorage`** (see the trade-off in [Authentication and authorization](#authentication-and-authorization)). There are no refresh tokens, and logging out only removes the token in the browser: the server does not keep a deny-list, so a copied token stays valid until it expires (1 hour by default).
+- **Rate limits are in memory and per IP address.** They reset when the backend restarts and are not shared between several instances. Behind a reverse proxy the backend would need Express's `trust proxy` setting to see real client addresses. With Docker Desktop on macOS or Windows, requests may all arrive from the same gateway address, so every user then shares one allowance.
+- **A saved profile picture can be replaced but not removed.** The "Remove" button only discards a picture you have just chosen. Deleting the employee deletes the file.
+- **Pictures are public files.** `/uploads/<random-name>` needs no login, because an `<img>` tag cannot send an `Authorization` header. The names are random UUIDs and cannot be guessed or listed. Pictures are stored as uploaded (checked, but not resized or re-encoded) on the local disk or Docker volume, so the backend is meant to run as a single instance.
+- **No HTTPS in the Docker setup.** Everything runs on `http://localhost`. A real deployment needs a reverse proxy with TLS in front.
+- **Not deployed to the cloud.** The Docker Compose option was chosen, so there are no live URLs.
+- **The list is not paginated by the server.** `GET /employees` returns all of a user's employees, and the table sorts and pages them in the browser. That is fine for hundreds of employees, but would need server-side paging for many more. Search is done by the backend.
+- **No automated tests for the backend and no automated browser tests.** The API is covered by the Postman collection, and the interface by the Vitest component tests plus the manual scenarios above.
+- **Account features are minimal.** There is no email verification, password reset, profile editing, account deletion or admin role. Each user manages only their own employees.
+- **`VITE_API_URL` is fixed when the frontend is built.** Changing the API address in Docker means rebuilding the frontend image.
