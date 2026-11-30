@@ -252,3 +252,184 @@ The backend checks all of these at startup and prints every problem it finds bef
 | `VITE_API_URL` | `http://localhost:5001` | Address of the backend API, without a trailing slash |
 
 Vite copies every `VITE_` variable into the JavaScript that is sent to the browser, so never put a secret in this file. In Docker the value is set at build time from `API_PUBLIC_URL`.
+
+## API
+
+Base URL: `http://localhost:5001`. All API routes are under `/api/v1`. Requests and responses are JSON, except that adding or editing an employee may also be sent as `multipart/form-data` (needed for a picture). The Postman collection in `backend/postman/` contains a request for every row below.
+
+| Method | Path | Auth | Success | Purpose |
+| --- | --- | --- | --- | --- |
+| POST | `/api/v1/user/signup` | no | 201 | Create an account |
+| POST | `/api/v1/user/login` | no | 200 | Log in, receive a JWT |
+| GET | `/api/v1/emp/employees` | yes | 200 | List my employees |
+| POST | `/api/v1/emp/employees` | yes | 201 | Create an employee (optional picture) |
+| GET | `/api/v1/emp/employees/search?department=&position=` | yes | 200 | Search my employees |
+| GET | `/api/v1/emp/employees/:eid` | yes | 200 | Get one employee |
+| PUT | `/api/v1/emp/employees/:eid` | yes | 200 | Update an employee (optional new picture) |
+| DELETE | `/api/v1/emp/employees?eid=<id>` | yes | 204 | Delete an employee |
+| GET | `/uploads/<file>` | no | 200 | A stored profile picture |
+| GET | `/health` | no | 200 or 503 | Health check |
+
+"Auth: yes" means the header `Authorization: Bearer <token>` is required.
+
+### Users
+
+**`POST /api/v1/user/signup`**
+
+```json
+{ "username": "alice", "email": "alice@example.com", "password": "Demo@12345" }
+```
+
+- `username`: 3 to 30 characters, letters, numbers, `.`, `_` and `-`. It is stored in lower case and must be unique.
+- `email`: a valid address, at most 254 characters, stored in lower case and unique.
+- `password`: 8 to 72 bytes with a lowercase letter, an uppercase letter, a number and a special character.
+- Any other property is rejected (400), so a client cannot slip in extra fields.
+
+Response `201`:
+
+```json
+{
+  "message": "User registered successfully.",
+  "user": { "_id": "6650...", "username": "alice", "email": "alice@example.com", "created_at": "...", "updated_at": "..." }
+}
+```
+
+The password (or its hash) is never returned. A taken username or email gives `409`.
+
+**`POST /api/v1/user/login`**
+
+Send a `username` or an `email` (or both, which must then belong to the same account) and the `password`.
+
+```json
+{ "username": "alice", "password": "Demo@12345" }
+```
+
+Response `200`:
+
+```json
+{ "message": "Login successful.", "token": "<jwt>", "user": { "_id": "6650...", "username": "alice", "email": "alice@example.com" } }
+```
+
+Wrong password and unknown account give the same `401 INVALID_CREDENTIALS` message, so the response does not reveal which accounts exist.
+
+### Employees
+
+An employee looks like this:
+
+```json
+{
+  "_id": "6651...",
+  "first_name": "Emma",
+  "last_name": "Johnson",
+  "email": "emma.johnson@example.com",
+  "position": "Software Engineer",
+  "department": "Engineering",
+  "salary": 98000,
+  "date_of_joining": "2022-03-14T00:00:00.000Z",
+  "profile_picture": "/uploads/3f2b9c1e-....png",
+  "user": "6650...",
+  "created_at": "...",
+  "updated_at": "..."
+}
+```
+
+| Field | Rules |
+| --- | --- |
+| `first_name`, `last_name` | required, at most 50 characters, letters (any language), spaces, `.`, `'` and `-` |
+| `email` | required, valid address, **unique per owner** (two different users may each have an employee with the same address) |
+| `position`, `department` | required, 2 to 100 characters, letters, numbers and common punctuation such as `& / . , ( ) + # -` |
+| `salary` | required, greater than 0, at most 10,000,000, at most 2 decimal places |
+| `date_of_joining` | required, `YYYY-MM-DD` or a full ISO timestamp, between 1950 and one year from today. Stored as midnight UTC |
+| `profile_picture` | optional file (see below). `null` when there is none |
+| `user` | the owner. Set by the server from the token, **never** from the request |
+
+**`GET /api/v1/emp/employees`** returns a JSON array with the logged-in user's employees only, sorted by last name, then first name. An empty array means there are none yet.
+
+**`POST /api/v1/emp/employees`** creates an employee from the fields above. All seven text fields are required. The response is `201` with the new employee. A duplicate email for the same owner gives `409`.
+
+**`GET /api/v1/emp/employees/:eid`** returns one employee.
+
+**`PUT /api/v1/emp/employees/:eid`** updates an employee. Every field is optional, but at least one field or a new picture must be sent, and the sent fields follow the same rules as on creation. The response is `200` with the updated employee. When a new picture is uploaded, the old picture file is deleted.
+
+**`DELETE /api/v1/emp/employees?eid=<id>`** deletes the employee and its picture file. The response is `204` with no body.
+
+For the three routes that take an id: `400` if the id is not a valid 24-character id, **`403`** if the employee exists but belongs to someone else, **`404`** if no employee has that id.
+
+### Search
+
+**`GET /api/v1/emp/employees/search?department=Eng&position=engineer`**
+
+- Search by `department`, by `position`, or both. At least one is required (`400` otherwise). A blank value counts as not given.
+- The match is **partial and case-insensitive** (`eng` finds `Engineering`). When both are given, an employee must match both.
+- The search text is escaped, so it is matched literally: `.*` or `$ne` have no special meaning.
+- It only ever searches the logged-in user's own employees.
+- The response is `200` with an array in the same order as the list. No match gives `200` and `[]`, not an error.
+
+### Profile picture upload
+
+Send the employee as `multipart/form-data` and put the file in a field named `profile_picture`. The other fields are normal text fields (a salary written as text such as `55000.50` is accepted).
+
+```bash
+curl -X POST http://localhost:5001/api/v1/emp/employees \
+  -H "Authorization: Bearer $TOKEN" \
+  -F first_name=Emma -F last_name=Johnson -F email=emma@example.com \
+  -F position="Software Engineer" -F department=Engineering \
+  -F salary=98000 -F date_of_joining=2022-03-14 \
+  -F profile_picture=@backend/postman/fixtures/profile.png
+```
+
+Restrictions:
+
+- Only **JPEG, PNG and WebP**, **one file**, at most **2 MB**.
+- The server does not trust the file name or the type the client claims. It reads the first bytes of the file and accepts it only if they really are a JPEG, PNG or WebP image. A script or text file renamed `.png` is refused, and SVG is not accepted at all.
+- A rejected file never touches the disk, and nothing from the request is saved.
+- The file is stored under a random name (`/uploads/<uuid>.jpg|png|webp`). The original name is never used, so there is nothing to overwrite or traverse. The employee stores only this path.
+- The frontend shows a picture by putting the API address in front of the path: `http://localhost:5001/uploads/<uuid>.png`.
+
+| Problem | Status | `code` |
+| --- | --- | --- |
+| Not a JPEG, PNG or WebP image | 400 | `INVALID_FILE_TYPE` |
+| Larger than 2 MB | 413 | `FILE_TOO_LARGE` |
+| More than one file | 400 | `TOO_MANY_FILES` |
+| File in a field with another name | 400 | `UNEXPECTED_FILE` |
+
+### Errors
+
+Every error has the same shape, so the frontend handles them in one place:
+
+```json
+{
+  "status": "error",
+  "code": "VALIDATION_ERROR",
+  "message": "Validation failed. Please check the submitted values.",
+  "errors": [{ "field": "email", "message": "Enter a valid email address." }]
+}
+```
+
+`errors` appears for validation and conflict errors (one entry per field, so a form can show each message next to the right input). `retry_after_seconds` appears on `429`. Stack traces and database messages never reach the client: anything unexpected becomes a generic `500 INTERNAL_ERROR`, and the real cause goes to the log file.
+
+| Status | `code` | When |
+| --- | --- | --- |
+| 400 | `VALIDATION_ERROR` | A field is missing, has the wrong type or format, or is not allowed |
+| 400 | `MALFORMED_JSON`, `INVALID_VALUE`, `INVALID_FILE_TYPE`, `TOO_MANY_FILES`, `UNEXPECTED_FILE`, `BAD_UPLOAD` | Unreadable body, a bad id value, or a problem with the upload |
+| 401 | `AUTH_REQUIRED` | No `Authorization` header |
+| 401 | `TOKEN_INVALID` | Malformed, forged or tampered token, or the account no longer exists |
+| 401 | `TOKEN_EXPIRED` | The token's time is up |
+| 401 | `INVALID_CREDENTIALS` | Wrong username/email or password at login |
+| 403 | `FORBIDDEN` | The employee belongs to another user |
+| 404 | `NOT_FOUND` | No employee with that id |
+| 404 | `ROUTE_NOT_FOUND` | No such route |
+| 409 | `CONFLICT` | Username or email already taken, or duplicate employee email for this owner |
+| 413 | `FILE_TOO_LARGE`, `PAYLOAD_TOO_LARGE` | Picture over 2 MB, or JSON body over 10 KB |
+| 429 | `RATE_LIMITED` | Too many requests (see [Security](#security)) |
+| 500 | `INTERNAL_ERROR` | Anything unexpected |
+
+### Health check
+
+`GET /health` (no login needed):
+
+```json
+{ "status": "ok", "uptime_seconds": 421, "timestamp": "2026-11-30T15:04:05.000Z", "database": "connected" }
+```
+
+It answers `200` while MongoDB is connected and `503` with `"status": "error"` and `"database": "disconnected"` otherwise. Docker uses it for the backend's healthcheck.
