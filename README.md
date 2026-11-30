@@ -483,3 +483,73 @@ This is also what the required two-user test checks: User A sees only A's employ
 | **Database access** | MongoDB is reachable only from the backend: it has no published port in Docker Compose, authentication is on, and the application uses an account limited to `readWrite` on its own database. The root account is used once, to create that account. mongo-express listens on `127.0.0.1` only and asks for a password. |
 | **Containers** | Both app images are multi-stage builds without compilers or dev dependencies, run as non-root users, and mongo-express is pinned to an exact image version. |
 | **Errors** | Unexpected errors become a generic `500` for the client. Stack traces go to the log only. |
+
+## Frontend
+
+A single-page React app written in TypeScript, built with Vite and styled with Material UI. Each screen is its own lazily loaded chunk, so the first page load only downloads what it needs.
+
+### Routes
+
+| Path | Access | Screen |
+| --- | --- | --- |
+| `/login` | public only (a logged-in user is sent to `/employees`) | Log in with username or email |
+| `/signup` | public only | Create an account, with a live password checklist |
+| `/employees` | login required | Employee table with the search bar, add button, and delete with confirmation |
+| `/employees/add` | login required | Add employee, with picture picker and preview |
+| `/employees/:id` | login required | Employee details |
+| `/employees/:id/edit` | login required | Edit employee, replace the picture |
+| `/` | | Redirects to `/employees` |
+| anything else | | "Page not found" |
+
+`ProtectedRoute` sends visitors without a session to `/login`, whichever address they typed or bookmarked. `PublicOnlyRoute` keeps logged-in users away from the login and signup forms. These guards only decide what is shown: the API checks the token on every request, so bypassing the guards would give a visitor nothing.
+
+### Main components
+
+| Component | Job |
+| --- | --- |
+| `AppLayout`, `NavBar` | Page frame, navigation, account menu with logout, responsive down to phone width |
+| `EmployeeTable`, `EmployeeSearchBar` | Sortable, paginated table (less important columns are hidden on narrow screens), and the department/position search boxes |
+| `EmployeeForm`, `PicturePicker` | The add and edit form with field-by-field validation, and the picture chooser that checks type and size before anything is sent |
+| `ConfirmDialog` | The "Delete this employee?" confirmation |
+| `AuthCard`, `TextInput`, `PasswordField`, `PasswordRequirements` | Shared parts of the login and signup forms |
+| `StateMessages`, `ErrorBoundary` | Loading, empty and error screens (retry button, access denied, not found), and a last-resort screen so a rendering bug never leaves a blank page |
+
+### State and session management
+
+- **Session** (`AuthContext` / `AuthProvider`): the token and the user, loaded from `localStorage` at start-up. It exposes `login`, `logout` and `isAuthenticated`, ends the session at the token's expiry and when another tab logs out, and registers the function the Axios `401` handler calls.
+- **Server data** (TanStack Query): employee lists, search results and single employees are cached under the key `['employees', ...]`. After adding, editing or deleting, those queries are refreshed. A search is a different query key, so going back to an earlier search is instant. Previous rows stay on screen (slightly dimmed) while the next search loads. Failed requests are retried once, and only when retrying can help (network problems, `5xx`). `401`, `403`, `404`, `429` and validation errors are never retried, because asking again cannot change the answer and would use up the rate limit.
+- **Messages** (`NotificationContext`): short "saved" and "deleted" toasts.
+- **Forms** keep their own state and are validated on blur and on submit. The same rules run on the server, and when the server reports a problem with a field (for example `409`: this email is already used), the message is shown next to that input and the focus moves to it.
+
+### How Axios is configured
+
+`frontend/src/api/client.ts` creates the one instance every call goes through:
+
+- `baseURL` is `<VITE_API_URL>/api/v1` and the timeout is 15 seconds. `VITE_API_URL` must be a full `http(s)` address, otherwise the app stops with a clear message at start-up.
+- A **request interceptor** reads the token and adds `Authorization: Bearer <token>`.
+- A **response interceptor** reacts to `401` from protected endpoints: it tells the auth context to clear the session and go to `/login`, with "session expired" or "please log in again" depending on the error code.
+- File uploads are sent as `FormData`, and Axios chooses the correct `multipart/form-data` header and boundary itself.
+- `frontend/src/utils/errors.ts` turns every failure (an API error body, a timeout, a lost connection) into one friendly message and a `kind` (`validation`, `conflict`, `forbidden`, `not-found`, `rate-limit`, `network`, ...). Screens never show raw error objects or stack traces.
+
+### Messages shown for failures
+
+| Situation | What the user sees |
+| --- | --- |
+| Wrong login (401) | "Incorrect username/email or password." on the login form |
+| Username or email taken (409) | The message next to the field |
+| Validation (400) | Each message next to its field, and the first invalid field gets the focus |
+| Expired or invalid token (401) | Redirect to `/login` with "Your session has expired. Please log in again." |
+| Someone else's employee (403) / unknown id (404) | An "Access denied" ("You don't have access to this employee.") or "Not found" screen with a way back to the list |
+| Too many requests (429) | "Too many attempts. Please wait N minutes and try again." (from `retry_after_seconds`) |
+| Server down or no network | A message with a "Try again" button, and the old data stays visible if there is any |
+| Wrong file type or file over 2 MB | Checked in the browser before upload, and the server's `400` / `413` is shown too |
+
+### Build and checks
+
+```bash
+cd frontend
+npm run typecheck    # TypeScript
+npm run lint         # ESLint
+npm test             # Vitest, 292 tests
+npm run build        # production build in dist/
+```
