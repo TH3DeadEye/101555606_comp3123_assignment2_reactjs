@@ -550,7 +550,7 @@ A single-page React app written in TypeScript, built with Vite and styled with M
 cd frontend
 npm run typecheck    # TypeScript
 npm run lint         # ESLint
-npm test             # Vitest, 292 tests
+npm test             # Vitest, 296 tests
 npm run build        # production build in dist/
 ```
 
@@ -664,7 +664,7 @@ docker compose exec mongo sh -c 'mongosh --quiet -u "$MONGO_APP_USER" -p "$MONGO
 
 ```bash
 cd frontend
-npm test            # 31 test files, 292 tests
+npm test            # 32 test files, 296 tests
 ```
 
 Vitest and React Testing Library check the validation rules (including the 72-byte password limit), the mapping of every API error to a message, session handling (storage, expiry, corrupt data), the route guards, the forms, the picture picker, the table and sorting, the search bar, the delete dialog and each page's loading, empty, error and success states. `npm run typecheck` and `npm run lint` pass with no warnings.
